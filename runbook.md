@@ -62,6 +62,7 @@ curl -s http://192.168.1.215:3000/api/health  # grafana
 cd ~/llm-gateway && make test                  # шлюз: 401/404/200/SSE
 # Prometheus: job'ы up (через Grafana proxy или docker exec)
 docker exec llama-prometheus wget -qO- http://localhost:9090/api/v1/query?query=up
+systemctl is-active rag-sync.timer    # автообновление спеки в qdrant
 ```
 
 ## 3. Повседневные операции
@@ -80,6 +81,23 @@ make ingest                # patch-режим: только изменённые
 curl -s -X POST http://127.0.0.1:8090/ingest \
   -H "Authorization: Bearer $(cat secrets/rag_api_key)" -H 'Content-Type: application/json' -d '{}'
 ```
+
+### Автообновление спеки в qdrant (systemd-таймер)
+Спека в Qdrant обновляется сама: системный таймер раз в 10 минут гоняет
+`make ingest` (patch-режим). Изменённые файлы пере-эмбедятся (старые чанки
+файла удаляются перед upsert), а точки для удалённых/переименованных файлов
+чистятся на каждом полном рескане (метрика `ingest_stale_files_total`).
+Юниты лежат в репо RAG: `systemd/rag-sync.{service,timer}`.
+
+Установка (один раз, нужен sudo):
+```bash
+sudo cp /mnt/GameLinux/RAG/systemd/rag-sync.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now rag-sync.timer
+systemctl list-timers rag-sync.timer    # проверка: NEXT должен быть в ~10 мин
+```
+Срочное обновление без ожидания таймера: `sudo systemctl start rag-sync.service`
+(или `make ingest` руками). Смена периода — `OnUnitActiveSec` в timer.
 
 ### После инджеста — ОБЯЗАТЕЛЬНО count check
 ```bash

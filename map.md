@@ -220,8 +220,11 @@ make ingest → POST /ingest → rag-core:
     → embedder (батчами EMBED_BATCH=16) → qdrant: delete_by_path + upsert
     → point id = UUID(sha256(path+'\0'+body)[:16]) — детерминированный, idempotent
 ```
-Корпус: `ai-compose/` (3 файла) + `rag/README.md` = 4 файла → 158 точек (159 чанков,
-один дедуп — два идентичных трёхстрочных блока в AUDIT…md).
+Корпус (3 корня): `ai-compose/` (3 файла) + `RAG/` (2) + `infra-docs/` (8) = 13 файлов,
+~326 точек. Автообновление: systemd-таймер `rag-sync.timer` гоняет `make ingest`
+каждые 10 минут (юниты в RAG: `systemd/rag-sync.{service,timer}`); на полном
+рескане удаляются точки удалённых/переименованных файлов
+(`ingest_stale_files_total`).
 
 **Важно:** в MCP-пути rag-core **никогда не звонит в llama-server** — только в embedder.
 Модель (агент) сама решает, когда искать; генерация ответа — дело LLM.
