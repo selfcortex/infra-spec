@@ -1,6 +1,6 @@
 # infra-docs — документация инфраструктуры хоста
 
-Личный репозиторий: описание трёх стеков (`ai-compose`, `RAG`, `websearch`),
+Личный репозиторий: описание стеков (`ai-compose` + `llm-gateway`, `RAG`, `Dify`, `websearch`),
 принципов, решений и задач. Для пользователя и для анализа Claude'ом.
 
 Хост: CachyOS, 12c/31G, RX 6800 XT (ROCm), LAN `192.168.1.215`.
@@ -10,6 +10,7 @@
 | Файл | Слоё | Что внутри |
 |---|---|---|
 | `map.md` | L1 | Карта: сети, порты, контейнеры, потоки данных (A–D), секреты, порядок запуска |
+| `gateway.md` | L1 | LLM-шлюз: спецификация, конфиг, статус, эксплуатация |
 | `principles.md` | L2 | Принципы, цели, контроль качества (правила верификации) |
 | `decisions.md` | L2 | ADR: архитектурные решения — контекст → решение → последствия |
 | `tasks.md` | L3 | Задачи: done / open / deferred / dropped, с датами и коммитами |
@@ -41,7 +42,8 @@
 
 | Стек | Каталог | Git |
 |---|---|---|
-| ai-compose | `~/ai-compose` | `selfcortex/rocm-qwen27b-mtp-docker` |
-| RAG | `/mnt/GameLinux/RAG` | `selfcortex/RAG` |
-| websearch | `~/websearch` | `selfcortex/websearch` |
+| ai-compose | `~/ai-compose` | `selfcortex/local-llm-grafana-prometheus` |
+| llm-gateway | `~/llm-gateway` | `selfcortex/llm-gateway` |
+| RAG | `/mnt/GameLinux/RAG` | `selfcortex/RAG-local` |
+| websearch | `~/websearch` | `selfcortex/websearch-local-LLM` |
 | этот репо | `~/infra-docs` | `selfcortex/infra-spec` |

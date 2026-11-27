@@ -7,6 +7,19 @@
 
 ## Done (закрыто)
 
+### LLM-шлюз — параллельный запуск (2026-11-27, `selfcortex/llm-gateway` main)
+- [x] Репо `~/llm-gateway`: compose (agentgateway v1.7.0 по digest), Makefile (init/render/validate/up/down/logs/test), шаблон конфига, smoke-тесты
+- [x] Строгая авторизация (один клиентский ключ, в конфиге только `sha256:<hash>`), подмена ключа на upstream из файла, allowlist модели `qwen-27b`
+- [x] Прозрачный прокси: обычный ответ и SSE без буферизации, `usage` в метриках, аудит в SQLite без тел запросов
+- [x] Мониторинг в существующем стеке: job `gateway` (`targets/gateway.yml`) + дашборд `gateway.json`; `up{job="gateway"}=1`
+- [x] Проверки: 401 без/с неверным ключом, 404 на неизвестную модель, 200, SSE с чанками/usage/`[DONE]`, 429 при исчерпании общего бюджета (отдельный тестовый экземпляр)
+- [x] OpenCode переведён на `http://127.0.0.1:8088/v1` + виртуальный ключ (реальный `opencode run`); доступ из контейнера Dify подтверждён
+- [x] `ai-compose`: порты `8080` у `llama-server` убраны из compose; `run.sh` переведён на внутренний loopback (`docker compose exec -T`) для `/health` и `/slots`
+- [x] Штатный перезапуск `~/ai-compose/run.sh` (2026-11-27): контейнер healthy, KV-снимок через `docker compose exec -T`, `:8080` на хосте не слушается
+- [x] Алиас `llama` на `ai-net` подтверждён (2026-11-27): прописан в compose ai-compose, upstream шлюза отвечает через `http://llama:8080`
+- [x] Спека добавлена в `infra-docs/gateway.md`; правки `map.md`, `runbook.md`, `principles.md`, `decisions.md`
+- Спека и дневник: `~/llm-gateway/README.md`, `~/llm-gateway/PROGRESS.md`, `infra-docs/gateway.md`
+
 ### RAG Phase 1 — MCP-поиск (2026-11-19, `selfcortex/RAG` main)
 - [x] Стек из 3 контейнеров: rag-core / rag-embedder (bge-m3, CPU) / rag-qdrant — healthy
 - [x] Индексация корпуса: 4 файла → 159 чанков → 158 точек, 0 ошибок
@@ -55,6 +68,7 @@
 - [x] `postmortem-rag-build.md` (566 строк: 14 багов, уроки, верификация)
 - [x] `map.md` — карта трёх стеков (сети, порты, потоки A–D, секреты)
 - [x] `principles.md`, `decisions.md`, `tasks.md`, `runbook.md`, `README.md` — этот репо
+- [x] Push репо на GitHub: `selfcortex/infra-spec`, `083314b` (2026-11-20)
 
 ---
 
@@ -62,9 +76,9 @@
 
 | # | Задача | Где | Примечание |
 |---|---|---|---|
-| 2 | Description GitHub-репо `selfcortex/RAG` — вставить текст | UI GitHub | Текст в `map.md` §11 / был в postmortem §9; без PAT только через UI |
-| 3 | Проверить алиас `llama` после следующего `docker compose up` ai-compose | ai-compose | Сейчас активен только runtime-командой |
-| 4 | Push этого репо (`infra-spec`) на GitHub | здесь | Репозиторий создан; remote + push |
+| 2 | Description GitHub-репо `selfcortex/RAG-local` — вставить текст | UI GitHub | Текст в `map.md` §11 / был в postmortem §9; без PAT только через UI |
+| 11 | Переключить остальных потребителей LLM на `:8088/v1` + виртуальный ключ: Dify GUI (провайдер LLM), Chatbox, прочие устройства | Dify Console / клиенты | `:8080` уже закрыт (2026-11-27) — провайдер LLM в Dify (`http://192.168.1.215:8080/v1`) сейчас не работает; переключить на `http://192.168.1.215:8088/v1` + виртуальный ключ |
+| 13 | После перезапуска: `make test` в `~/llm-gateway`, `up{job="llama"}=1`, недоступность `:8080` с хоста и LAN | llm-gateway / ai-compose | Недоступность `:8080` подтверждена (connection refused); остаётся `make test` + `up{job="llama"}=1` — блокируется: `llama-prometheus` сейчас Exited, поднять и проверить |
 
 ---
 
@@ -91,7 +105,7 @@
 | # | Что | Почему | Дата |
 |---|---|---|---|
 | 1 | LLM-прокси + виртуальная модель `+rag` в Phase 1 | MCP-first: агент сам решает; прокси = лишняя точка отказа (ADR-002) | 2026-11 |
-| 2 | Chatbox-обёртка над RAG | то же; Chatbox остаётся на прямом `llama:8080` | 2026-11 |
+| 2 | Chatbox-обёртка над RAG | то же; Chatbox ждёт переключения на `:8088` (задача #11) — прямой `llama:8080` снят 2026-11-27 | 2026-11 |
 | 3 | Отдельный Prometheus/Grafana для RAG | дублирование мониторинга запрещено (принцип 1.4) | 2026-11 |
 | 4 | Redis для очереди инджеста | корпус = десятки файлов; in-memory достаточно (ADR-008) | 2026-11 |
 | 5 | XLM-RoBERTa / mRoPE-путь в llama.cpp | bge-m3 заработал с первого раза, запасной план не понадобился (ADR-001) | 2026-11 |

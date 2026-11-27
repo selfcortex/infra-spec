@@ -10,32 +10,56 @@
 ```bash
 # 1. LLM + мониторинг (самодостаточный)
 cd ~/ai-compose
-make init            # .env, секреты, volumes
-docker compose up -d # llama-qwen27b (GPU, ~минута), prometheus, grafana, node-exporter
+make init            # .env из example + secrets/llama_api_key
+docker compose up -d # только мониторинг: prometheus, grafana, node-exporter
+#    (llama-server под profile `llama` — plain compose его НЕ поднимает)
+./run.sh             # llama-qwen27b (GPU, ~минута) + KV-снимки + изоляция
+#    десктопа; ходит в llama через `docker compose exec -T`,
+#    поэтому порт :8080 на хосте не нужен
 
-# 2. RAG (требует ai-net)
+# 2. LLM-шлюз (требует ai-net и запущенный llama)
+cd ~/llm-gateway
+make up              # render конфига + валидация + запуск шлюза на :8088
+make test            # дымовые тесты API (401/404/200/SSE)
+
+# 3. RAG (требует ai-net)
 cd /mnt/GameLinux/RAG
 make init            # .env, secrets/{rag_api_key,qdrant_api_key}, docker network create ai-net
 make up              # build rag-core; embedder+qdrant; ждёт healthy
 make ingest          # индексация корпуса (idempotent, patch-режим)
 
-# 3. websearch (самодостаточный, независим)
+# 4. websearch (самодостаточный, независим)
 cd ~/websearch
 docker compose up -d
 
-# 4. Агент
-#    mcp.rag уже в ~/.config/opencode/opencode.json — opencode готов
+# 5. Агент
+#    mcp.rag в ~/.config/opencode/opencode.json, LLM — llama-local → http://127.0.0.1:8088/v1
 ```
 
-Зависимости: RAG → `ai-net` (создаётся в `make init` RAG; ai-compose объявляет
-сеть `external` и не создаёт её сам). ai-compose и websearch не зависят от RAG.
+Зависимости: `llm-gateway` → `ai-net` + `llama:8080` внутри сети + `AI_COMPOSE_DIR/secrets/llama_api_key`; RAG → `ai-net` (создаётся в `make init` RAG; ai-compose и llm-gateway объявляют её `external` и не создают сами). ai-compose и websearch друг от друга не зависят.
+
+### Остановка (порядок обратный)
+
+```bash
+# 1. шлюз — сначала, чтобы клиенты сразу видели отказ, а не висели на прокси
+cd ~/llm-gateway && make down
+# 2. llama — Ctrl+C в `./run.sh` (KV-снимок сохраняется при выходе)
+#    либо жёстко: cd ~/ai-compose && docker compose --profile llama stop llama-server
+# 3. остальное — RAG, websearch, Dify, мониторинг (мониторинг последним,
+#    пока живёт что-то для наблюдения)
+cd /mnt/GameLinux/RAG && docker compose down
+cd ~/websearch && docker compose down
+cd /mnt/GameLinux/dify && docker compose down
+cd ~/ai-compose && docker compose down
+```
 
 ## 2. Проверка здоровья
 
 ```bash
-docker compose ps                 # во всех трёх: все (healthy)
+docker compose ps                 # в каждом стеке (ai-compose, llm-gateway, RAG, Dify, websearch): все (healthy)
 curl -s http://127.0.0.1:8090/health          # rag-core: {"status":"ok",...}
 curl -s http://192.168.1.215:3000/api/health  # grafana
+cd ~/llm-gateway && make test                  # шлюз: 401/404/200/SSE
 # Prometheus: job'ы up (через Grafana proxy или docker exec)
 docker exec llama-prometheus wget -qO- http://localhost:9090/api/v1/query?query=up
 ```
@@ -80,7 +104,7 @@ curl -X POST http://localhost:11235/crawl \
 ### Dify (GUI-стек, ADR-013)
 ```bash
 cd /mnt/GameLinux/dify
-docker compose up -d --wait     # 15 контейнеров; GUI LAN-only: http://192.168.1.215:8888
+docker compose up -d --wait     # 16 контейнеров (15 постоянных + 1 init exited 0); GUI LAN-only: http://192.168.1.215:8888
 ```
 После **любого** `docker compose down` Dify сеть `dify_default` пересоздаётся,
 и RAG-контейнеры должны быть подключены заново (алиасы — часть контракта):
@@ -105,8 +129,10 @@ Dify сам нормализует scores в 0..1).
 |---|---|---|
 | `rag_api_key` | `secrets/rag_api_key` | перезаписать файл; rag-core читает при старте → `docker compose restart rag-core`; opencode подхватит при следующем старте (ключ из `{file:...}`) |
 | `qdrant_api_key` | `secrets/qdrant_api_key` | перезаписать + `docker compose restart rag-core rag-qdrant` (qdrant читает из env при старте) |
-| `rerank_api_key` | `RAG/secrets/rerank_api_key` | перезаписать + `docker compose restart reranker`; **и** обновить API key в Dify GUI (провайдер Rerank) |
-| `llama_api_key` | `~/ai-compose/secrets/llama_api_key` | перезаписать; prometheus перечитывает на каждый скрейп (credentials_file) — без рестарта; клиенты (Chatbox) — обновить сами |
+| `rerank_api_key` | `RAG/secrets/rerank_api_key` | перезаписать + `docker compose restart rag-reranker`; **и** обновить API key в Dify GUI (провайдер Rerank) |
+| `weaviate_api_key` | `RAG/secrets/weaviate_api_key` | перезаписать + `docker compose restart rag-core` (читается при старте); ключ совпадает с `WEAVIATE_API_KEY` в Dify .env |
+| `llama_api_key` | `~/ai-compose/secrets/llama_api_key` | перезаписать; **клиентам не выдаётся** — его знают только `llama-server` (auth), `llm-gateway` (upstream-подмена, файл `/run/secrets/llama_api_key` — читается при изменении, рестарт не нужен) и `llama-prometheus` (`credentials_file`, перечитывается на каждый скрейп) |
+| virtual key клиента LLM | `~/llm-gateway/secrets/keys/default.key` | перезаписать файл → `cd ~/llm-gateway && make up` (render пересчитает `sha256:<hash>`) → раздать новый ключ клиентам; старый даёт `401` |
 
 ## 5. Что делать если X
 
@@ -126,6 +152,14 @@ Dify сам нормализует scores в 0..1).
 | Qdrant healthcheck падает | `docker exec rag-qdrant ls /bin` | healthcheck на `perl -MIO::Socket::INET` (в образе нет curl/wget; без `$` в compose-строке) |
 | Grafana не видит новый дашборд | `curl http://192.168.1.215:3000/api/search?query=rag` | file-provider смотрит в `grafana/dashboards/`; файл валидный JSON? uid уникален? |
 | llama не отвечает, RAG работает | раздельные проблемы: RAG не зависит от llama (Phase 1) | `docker compose -f ~/ai-compose/docker-compose.yml ps` |
+| Шлюз: `401` у клиента | ключ не совпадает с `sha256:<hash>` в конфиге | `cd ~/llm-gateway && make up` после правки `secrets/keys/default.key`; проверить `cat config/gateway.yaml` |
+| Шлюз: `502/503` | llama не поднят или не в `ai-net` | `docker network inspect ai-net` (должны быть `llama-qwen27b` и `llm-gateway`); `docker compose -f ~/ai-compose/docker-compose.yml ps` — модель грузится ~минуту |
+| Шлюз: `429` | исчерпан общий токен-бюджет (`localRateLimit`, в памяти) | подождать окно (60 c) или поднять `maxTokens` в `config/gateway.tmpl.yaml` → `make up`; рестарт шлюза обнуляет счётчик |
+| Шлюз: `404` на модель | модель не в `llm.models` | в конфиге объявлена только `qwen-27b` |
+| Шлюз не стартует | `cd ~/llm-gateway && make validate` | ошибка `--validate-only`: чаще всего опечатка в YAML-шаблоне; `make render` пересобирает `config/gateway.yaml` |
+| `up{job="gateway"}=0` | шлюз не в `ai-net` или stats-порт не слышен | `docker network inspect ai-net`; в `ai-compose/prometheus/targets/gateway.yml` должен быть `gateway:15020`; `docker exec llama-prometheus wget -qO- http://gateway:15020/metrics` |
+| Порт `8080` всё ещё отвечает | контейнер llama не пересоздан после снятия `ports` | `docker compose -f ~/ai-compose/docker-compose.yml up -d --force-recreate llama-server` (или штатный перезапуск `run.sh`) |
+| `run.sh` не может сохранить KV-снимок | новая версия скрипта ходит в llama через `docker compose exec -T` | проверить `docker compose -f ~/ai-compose/docker-compose.yml --profile llama exec -T llama-server curl -s http://127.0.0.1:8080/health` |
 | aria2 «OK», файл битый | размер + sha256 | скачать заново; сверять с LFS oid через HF API (принцип 2.3) |
 | `pkill` убил shell (exit 143) | паттерн совпал с cmdline shell'а | не pkill по таким паттернам; `docker stop`/`kill` по PID |
 
@@ -135,8 +169,8 @@ Dify сам нормализует scores в 0..1).
 |---|---|---|
 | Qdrant-данные | volume rag (qdrant) | `docker run` qdrant с тем же volume; или просто `make ingest` (полный рескан идемпотентен) |
 | State (mtime/hash) | volume `rag_state` | потерять безопасно — полный рескан |
-| Модели | `/mnt/AI/models/` | скачати заново (sha256 известен) |
-| Секреты | `secrets/` в обоих репо | `make init` перегенерирует (MCP-ключ потребует перезапуска rag-core) |
+| Модели | `/mnt/AI/` (27B gguf), `/mnt/AI/models/` (bge-m3, bge-reranker), `/mnt/GameLinux/models/` (mmproj, lora) | скачать заново (sha256 известен) |
+| Секреты | `secrets/` в трёх репо (ai-compose, llm-gateway, RAG) | `make init` перегенерирует (MCP-ключ потребует перезапуска rag-core) |
 | Мониторинг | volume `prom-data` (retention 2d) | не критично — история 2 дня |
 
 **Главное**: RAG полностью воспроизводим — `make init && make up && make ingest`
@@ -152,3 +186,19 @@ Dify сам нормализует scores в 0..1).
 4. коммит в `infra-spec`.
 
 Документ без привязки к коммиту = устаревший (правило README).
+
+## 8. LLM-шлюз
+
+После запуска llama в `~/ai-compose`: `cd ~/llm-gateway && make up && make test`.
+Клиентский адрес — `http://127.0.0.1:8088/v1` с хоста или
+`http://192.168.1.215:8088/v1` из LAN. Модель `qwen-27b`, ключ —
+`~/llm-gateway/secrets/keys/default.key`.
+
+При ошибках: `make logs`; проверить job `gateway` и `llama` в Prometheus.
+Общий токен-бюджет сбрасывается при перезапуске шлюза. Аудит —
+`~/llm-gateway/gw-data/audit.db`.
+
+Миграция завершена (2026-11-27): `ports` у llama-server сняты, `run.sh` ходит
+в llama изнутри контейнера (`docker compose exec -T`), `:8080` на хосте не
+слушается. Осталось переключить оставшихся потребителей на `:8088` — задача #11
+в `tasks.md`. Этапы миграции — в `~/llm-gateway/gateway-tasks.md`.
