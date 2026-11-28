@@ -1,7 +1,7 @@
 # Карта инфраструктуры: ai-compose + llm-gateway + websearch + RAG + Dify
 
 > Личный документ (gitignored). Дата: 2026-11-27.
-> Спецификация LLM-шлюза — `gateway.md`.
+> Спецификация LLM-шлюза — `gateway.md`. Правила работы ИИ-агента — `rules.md`.
 > Все порты, сети и потоки проверены по живым compose-файлам и `docker network inspect`,
 > а не по памяти.
 
@@ -370,6 +370,7 @@ Phase 2 (не построено):
 | Как prometheus видит rag-core? | ai-net, `targets/rag.yml` → `rag-core:8090` |
 | Что снаружи точно недоступно? | embedder, qdrant (internal-сеть), prometheus, node-exporter, llama-ключ |
 | Разбор RAG-сборки | `postmortem-rag-build.md` (в этом репо) |
+| Правила для ИИ-агента | `rules.md` (в этом репо): приоритеты, MCP/RAG-поиск, фиксация изменений |
 
 ---
 
